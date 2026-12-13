@@ -12,6 +12,7 @@ import requests
 import yaml
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
+from playwright.sync_api import sync_playwright
 import os
 
 load_dotenv()
@@ -57,49 +58,56 @@ def parse_profile_url(url: str) -> str:
 
 
 def login() -> bool:
-    """Log in to Last.fm using credentials from .env file."""
+    """Log in to Last.fm by opening a browser for manual user login (handles Cloudflare).
+
+    Opens a non-headless Firefox window so the user can manually complete the
+    Cloudflare challenge and log in. Once logged in, extracts cookies and closes.
+    """
     username = os.getenv("LASTFM_USERNAME")
-    password = os.getenv("LASTFM_PASSWORD")
-    if not username or not password:
-        print("No LASTFM_USERNAME/LASTFM_PASSWORD set. Continuing without login.", file=sys.stderr)
+    if not username:
+        print("No LASTFM_USERNAME set. Continuing without login.", file=sys.stderr)
         print("Warning: unauthenticated requests may get 406 errors on event detail pages.", file=sys.stderr)
         return False
 
-    print(f"Logging in as {username} ...", file=sys.stderr)
+    print(f"Opening browser for manual login to Last.fm as {username} ...", file=sys.stderr)
+    print("Please complete the login (including any Cloudflare challenge) in the browser window.", file=sys.stderr)
+    print("The browser will close automatically once you're logged in.", file=sys.stderr)
+
     try:
-        resp = session.get(f"{BASE_URL}/login", timeout=30)
-        resp.raise_for_status()
-    except requests.exceptions.RequestException as e:
-        raise SystemExit(f"Error: could not reach login page: {e}")
+        with sync_playwright() as p:
+            # Launch non-headless Firefox
+            browser = p.firefox.launch(headless=False)
+            context = browser.new_context()
+            page = context.new_page()
 
-    soup = BeautifulSoup(resp.text, "html.parser")
-    csrf_input = soup.select_one("input[name='csrfmiddlewaretoken']")
-    if not csrf_input:
-        print("Warning: could not find CSRF token on login page.", file=sys.stderr)
-        return False
+            # Navigate to login page
+            page.goto(f"{BASE_URL}/login", timeout=60000)
 
-    csrf_token = csrf_input["value"]
-    try:
-        login_resp = session.post(
-            f"{BASE_URL}/login",
-            data={
-                "csrfmiddlewaretoken": csrf_token,
-                "username_or_email": username,
-                "password": password,
-                "next": "/user/_",
-            },
-            headers={"Referer": f"{BASE_URL}/login"},
-            timeout=30,
-        )
-        login_resp.raise_for_status()
-    except requests.exceptions.RequestException as e:
-        raise SystemExit(f"Error: login request failed: {e}")
+            # Wait for user to log in by monitoring the URL
+            # Once logged in, they should be redirected away from /login
+            print("Waiting for login...", file=sys.stderr)
+            try:
+                page.wait_for_url(lambda url: not "/login" in url, timeout=600000)  # 10 min timeout
+            except Exception as e:
+                print(f"Login timeout or error: {e}", file=sys.stderr)
+                browser.close()
+                return False
 
-    if login_resp.url != f"{BASE_URL}/login":
-        print("Logged in successfully.", file=sys.stderr)
-        return True
-    else:
-        print("Warning: login failed (redirected back to login page).", file=sys.stderr)
+            # Extract cookies from browser context
+            cookies = context.cookies()
+            for cookie in cookies:
+                session.cookies.set(
+                    cookie["name"],
+                    cookie["value"],
+                    domain=cookie.get("domain", "last.fm")
+                )
+
+            print(f"Login successful! Extracted {len(cookies)} cookies.", file=sys.stderr)
+            browser.close()
+            return True
+
+    except Exception as e:
+        print(f"Error during login: {e}", file=sys.stderr)
         return False
 
 

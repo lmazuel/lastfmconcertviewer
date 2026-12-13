@@ -2,20 +2,28 @@
 
 Scrape and visualize all events from a Last.fm user profile.
 
+> [!IMPORTANT]
+> Last.fm sign-in now requires a person to complete it in Firefox, including any Cloudflare challenge. Authenticated scraping can no longer run unattended, including in GitHub Actions. Rendering from an existing events file still works without sign-in.
+
 ## Setup
 
 ```bash
 uv sync
 ```
 
-Optionally, create a `.env` file with your Last.fm credentials to avoid rate limiting (406 errors) when downloading poster images:
+To sign in while scraping, install Playwright's Firefox:
 
+```bash
+uv run playwright install firefox
 ```
+
+Set your username in `.env`:
+
+```dotenv
 LASTFM_USERNAME=your_username
-LASTFM_PASSWORD=your_password
 ```
 
-Without credentials, event listing works fine but fetching event detail pages for posters may hit rate limits.
+Run the scraper from a desktop session and enter your credentials in the Firefox window when prompted. The scraper no longer reads `LASTFM_PASSWORD` from `.env`. If `LASTFM_USERNAME` is unset, it skips sign-in, but Last.fm may return HTTP 406 for event detail pages.
 
 ## Usage
 
@@ -60,6 +68,10 @@ Options:
 Then open `index.html` in your browser. The `images/` folder must be alongside it for posters to display.
 
 The standalone scripts `scrape.py` and `render.py` can still be used directly.
+
+## Publishing to GitHub Pages
+
+The nightly scrape workflow is disabled. To update [the site](https://concerts.mazman.net/), scrape and render locally, then push the generated `index.html` and its `images/` directory to `gh-pages`. Keep the branch's `CNAME` and `.nojekyll` files in place. GitHub Pages deploys the static files without running the scraper.
 
 ## Resume Copilot session
 
